@@ -155,8 +155,14 @@
 
     .clock-row { display: flex; align-items: end; gap: 10px; }
     .clock-status { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.45; }
-    .clock-manual-row { margin-top: 12px; }
-    .clock-settings { margin-top: 22px; }
+    .clock-settings { margin: 22px 0; }
+    .opening-log { margin-top: 24px; }
+    .opening-log-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+    .opening-log-status { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+    .opening-log-table-wrap { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
+    .opening-log-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .opening-log-table th, .opening-log-table td { padding: 9px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .opening-log-table th { position: sticky; top: 0; background: var(--paper); }
 
     label { display: grid; flex: 1; gap: 7px; font-size: 13px; font-weight: 600; }
 
@@ -186,6 +192,7 @@
       font-weight: 700;
     }
 
+    #firmware-upload { margin-top: 12px; }
     .button:hover { border-color: #a9cbb5; background: #f5faf6; }
     .button:disabled { cursor: not-allowed; opacity: .55; }
     .button-primary { border-color: transparent; color: white; background: var(--green); }
@@ -217,7 +224,7 @@
     }
 
     .badge-details { min-width: 0; flex: 1; display: grid; gap: 6px; }
-    .badge-id { color: var(--muted); font-size: 12px; }
+    .badge-id { color: var(--ink); font-size: 12px; font-weight: bold;}
     .badge input { min-height: 38px; padding: 7px 9px; }
     .badge-actions { display: flex; align-items: center; gap: 8px; }
     .badge-actions-stacked { justify-content: flex-start; }
@@ -243,6 +250,8 @@
       .section { padding: 16px; }
       .duration-row { align-items: stretch; flex-direction: column; }
       .clock-row { align-items: stretch; flex-direction: column; }
+      .opening-log-actions { align-items: stretch; flex-direction: column; }
+      .opening-log-table { min-width: 430px; }
       .user-row, .user-validity { align-items: stretch; flex-direction: column; }
     }
   </style>
@@ -328,24 +337,37 @@
         <div class="clock-row">
           <button class="button button-primary" id="sync-device-time" type="button" disabled>Synchroniser avec cet appareil</button>
         </div>
-        <div class="clock-row clock-manual-row">
-          <label for="receiver-date-time">Date et heure à appliquer (heure locale)
-            <input id="receiver-date-time" type="datetime-local" step="1" disabled>
-          </label>
-          <button class="button" id="set-receiver-time" type="button" disabled>Appliquer</button>
+      </div>
+    <!--/section>
+
+    <section class="section" aria-labelledby="firmware-title"-->
+      <div class="firmware-update">
+         <h3 id="firmware-title">Mise à jour du firmware</h2>
+         <p class="hint">Sélectionnez le fichier .bin compilé pour ce receiver. Gardez-le alimenté et à proximité pendant le transfert BLE et le redémarrage.</p>
+         <label for="firmware-file">Firmware ESP32 (.bin)
+         <input id="firmware-file" type="file" accept=".bin,application/octet-stream">
+         </label>
+         <button class="button button-primary" id="firmware-upload" type="button" disabled>Téléverser le firmware</button>
+         <progress class="firmware-progress" id="firmware-progress" max="100" value="0" aria-label="Progression de la mise à jour" hidden></progress>
+         <p class="firmware-status" id="firmware-status" role="status" aria-live="polite">Connectez-vous au receiver pour mettre à jour son firmware.</p>
+      </div>
+      <div class="opening-log">
+        <h3 id="opening-log-title">Journal des ouvertures</h3>
+        <p class="hint">Les 200 ouvertures les plus récentes sont conservées sur le receiver. Les heures sont en UTC quand l’horloge a été synchronisée.</p>
+        <div class="opening-log-actions">
+          <button class="button" id="load-opening-log" type="button" disabled>Charger le journal</button>
+          <button class="button" id="download-opening-log" type="button" disabled>Télécharger en CSV</button>
+        </div>
+        <p class="opening-log-status" id="opening-log-status" role="status" aria-live="polite">Connectez-vous au receiver pour consulter le journal.</p>
+        <div class="opening-log-table-wrap">
+          <table class="opening-log-table" aria-labelledby="opening-log-title">
+            <thead>
+              <tr><th>Date/heure UTC</th><th>Déclenchement</th><th>Nom</th></tr>
+            </thead>
+            <tbody id="opening-log-entries"></tbody>
+          </table>
         </div>
       </div>
-    </section>
-
-    <section class="section" aria-labelledby="firmware-title">
-      <h2 id="firmware-title">Mise à jour du firmware</h2>
-      <p class="hint">Sélectionnez le fichier .bin compilé pour ce receiver. Gardez-le alimenté et à proximité pendant le transfert BLE et le redémarrage.</p>
-      <label for="firmware-file">Firmware ESP32 (.bin)
-        <input id="firmware-file" type="file" accept=".bin,application/octet-stream">
-      </label>
-      <button class="button button-primary" id="firmware-upload" type="button" disabled>Téléverser le firmware</button>
-      <progress class="firmware-progress" id="firmware-progress" max="100" value="0" aria-label="Progression de la mise à jour" hidden></progress>
-      <p class="firmware-status" id="firmware-status" role="status" aria-live="polite">Connectez-vous au receiver pour mettre à jour son firmware.</p>
     </section>
 
   </main>
@@ -367,9 +389,7 @@
     const saveButton = document.getElementById("save-duration");
     const learnButton = document.getElementById("learn");
     const clockStatus = document.getElementById("clock-status");
-    const receiverDateTimeInput = document.getElementById("receiver-date-time");
     const syncDeviceTimeButton = document.getElementById("sync-device-time");
-    const setReceiverTimeButton = document.getElementById("set-receiver-time");
     const badgeList = document.getElementById("badges");
     const badgeCount = document.getElementById("badge-count");
     const learningCountdown = document.getElementById("learning-countdown");
@@ -388,6 +408,10 @@
     const firmwareUploadButton = document.getElementById("firmware-upload");
     const firmwareProgress = document.getElementById("firmware-progress");
     const firmwareStatus = document.getElementById("firmware-status");
+    const loadOpeningLogButton = document.getElementById("load-opening-log");
+    const downloadOpeningLogButton = document.getElementById("download-opening-log");
+    const openingLogStatus = document.getElementById("opening-log-status");
+    const openingLogList = document.getElementById("opening-log-entries");
     const userFormControls = userForm.querySelectorAll("input, select, button");
     let configurationCharacteristic;
     let otaControlCharacteristic;
@@ -409,6 +433,9 @@
     let receiverClockTimestamp = null;
     let receiverClockReadAt = 0;
     let receiverTimeSynchronized = false;
+    let openingLogEntries = [];
+    let openingLogLoaded = false;
+    let openingLogLoading = false;
 
     const deviceMessages = {
       ready: "Receiver prêt.",
@@ -485,11 +512,6 @@
             });
         }
       }, 1000);
-    }
-
-    function toLocalDateTimeValue(date) {
-      const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-      return localDate.toISOString().slice(0, 19);
     }
 
     function renderClock() {
@@ -701,6 +723,11 @@
         return;
       }
 
+      if (config.status === "opening_log_info" || config.status === "opening_log_page" ||
+          config.status === "opening_log_invalid" || config.status === "opening_log_error") {
+        return;
+      }
+
       if (config.status === "user_page") {
         return;
       }
@@ -777,13 +804,138 @@
       }
     }
 
+    async function sendConfigurationCommand(command, expectedStatus) {
+      if (!await sendCommand(command)) {
+        throw new Error("Impossible d’envoyer la requête au receiver.");
+      }
+
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const value = await configurationCharacteristic.readValue();
+        const response = JSON.parse(new TextDecoder().decode(value));
+        if (response.status === expectedStatus &&
+            (expectedStatus !== "opening_log_page" || response.openingLogOffset === command.offset)) {
+          return response;
+        }
+        if (response.status === "opening_log_invalid") {
+          throw new Error("Le receiver a refusé la page demandée.");
+        }
+        if (response.status === "opening_log_error") {
+          throw new Error(response.message || "Journal indisponible sur LittleFS.");
+        }
+        await new Promise(resolve => window.setTimeout(resolve, 50));
+      }
+      throw new Error("Le receiver n’a pas répondu au journal des ouvertures.");
+    }
+
+    function renderOpeningLog() {
+      openingLogList.replaceChildren();
+      if (!openingLogLoaded || openingLogEntries.length === 0) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 3;
+        cell.textContent = openingLogLoaded ? "Aucune ouverture enregistrée." : "Aucun journal chargé.";
+        row.append(cell);
+        openingLogList.append(row);
+        return;
+      }
+
+      for (const entry of openingLogEntries) {
+        const row = document.createElement("tr");
+        const dateCell = document.createElement("td");
+        const typeCell = document.createElement("td");
+        const nameCell = document.createElement("td");
+        dateCell.textContent = entry.timeSynchronized && Number.isInteger(entry.timestamp)
+          ? `${new Date(entry.timestamp * 1000).toLocaleString("fr-FR", { timeZone: "UTC" })} UTC`
+          : "Heure non synchronisée";
+        typeCell.textContent = entry.source === "rfid" ? "RFID" : "Télécommande";
+        nameCell.textContent = entry.name;
+        row.append(dateCell, typeCell, nameCell);
+        openingLogList.append(row);
+      }
+    }
+
+    async function loadOpeningLog() {
+      if (!configurationCharacteristic || openingLogLoading) {
+        return;
+      }
+      openingLogLoading = true;
+      setConfigurationControlsEnabled(false);
+      openingLogStatus.textContent = "Lecture du journal en cours…";
+
+      try {
+        const info = await sendConfigurationCommand(
+          { action: "getOpeningLogInfo" }, "opening_log_info");
+        const count = info.openingLogCount;
+        if (!Number.isInteger(count) || count < 0 || count > 200) {
+          throw new Error("Le nombre d’entrées du journal est invalide.");
+        }
+
+        const entries = [];
+        let offset = 0;
+        while (offset < count) {
+          const page = await sendConfigurationCommand(
+            { action: "getOpeningLogPage", offset }, "opening_log_page");
+          if (page.openingLogOffset !== offset || !Array.isArray(page.entries) ||
+              page.entries.length === 0 || page.entries.length > count - offset) {
+            throw new Error("Réponse de page du journal invalide.");
+          }
+          for (const entry of page.entries) {
+            if (!Number.isInteger(entry.sequence) ||
+                (entry.timestamp !== null && !Number.isInteger(entry.timestamp)) ||
+                typeof entry.timeSynchronized !== "boolean" ||
+                !["rfid", "telecommande"].includes(entry.source) ||
+                typeof entry.name !== "string") {
+              throw new Error("Entrée du journal invalide.");
+            }
+            entries.push(entry);
+          }
+          offset += page.entries.length;
+          openingLogStatus.textContent = `Chargement du journal : ${offset} / ${count}`;
+        }
+
+        openingLogEntries = entries;
+        openingLogLoaded = true;
+        renderOpeningLog();
+        openingLogStatus.textContent = `${entries.length} ouverture(s) chargée(s).`;
+      } catch (error) {
+        openingLogStatus.textContent = `Échec de lecture du journal : ${error.message}`;
+      } finally {
+        openingLogLoading = false;
+        setConfigurationControlsEnabled(Boolean(configurationCharacteristic));
+      }
+    }
+
+    function downloadOpeningLog() {
+      if (!openingLogLoaded) {
+        return;
+      }
+      const escapeCsv = value => `"${String(value).replace(/"/g, '""')}"`;
+      const rows = [
+        ["Date/heure UTC", "Déclenchement", "Nom"],
+        ...openingLogEntries.map(entry => [
+          entry.timeSynchronized && Number.isInteger(entry.timestamp)
+            ? new Date(entry.timestamp * 1000).toISOString()
+            : "Heure non synchronisée",
+          entry.source === "rfid" ? "RFID" : "Télécommande",
+          entry.name
+        ])
+      ];
+      const csv = rows.map(row => row.map(escapeCsv).join(",")).join("\r\n");
+      const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "journal-ouvertures.csv";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
     function setConfigurationControlsEnabled(enabled) {
       durationInput.disabled = !enabled;
       saveButton.disabled = !enabled;
       learnButton.disabled = !enabled;
       syncDeviceTimeButton.disabled = !enabled;
-      receiverDateTimeInput.disabled = !enabled;
-      setReceiverTimeButton.disabled = !enabled;
+      loadOpeningLogButton.disabled = !enabled || openingLogLoading;
+      downloadOpeningLogButton.disabled = !openingLogLoaded;
       userFormControls.forEach(control => { control.disabled = !enabled; });
       if (enabled) {
         userDateFields.hidden = userValidityMode.value !== "dates";
@@ -929,7 +1081,6 @@
         connectButton.textContent = "Portail connecté";
         connectButton.disabled = true;
         await readConfiguration();
-        receiverDateTimeInput.value = toLocalDateTimeValue(new Date());
         if (await sendCommand({ action: "getTime" })) {
           await readConfiguration();
           setStatus(`Connecté à ${device.name || "PortalReceiver"} ; date/heure lue depuis l’ESP32.`, "connected");
@@ -987,6 +1138,8 @@
     connectButton.addEventListener("click", connect);
     firmwareFileInput.addEventListener("change", setFirmwareControlsEnabled);
     firmwareUploadButton.addEventListener("click", uploadFirmware);
+    loadOpeningLogButton.addEventListener("click", loadOpeningLog);
+    downloadOpeningLogButton.addEventListener("click", downloadOpeningLog);
     saveButton.addEventListener("click", () => {
       const duration = Number(durationInput.value);
       if (!Number.isInteger(duration) || duration < 100 || duration > 10000) {
@@ -1009,7 +1162,7 @@
       learningCommandPending = false;
       learningConfirmed = true;
       learningDeadline = performance.now() + 30000;
-      renderLearningCountdown();
+      renderLearningCountdown();  
       try {
         await readConfiguration();
       } catch (error) {
@@ -1017,16 +1170,7 @@
       }
     });
     syncDeviceTimeButton.addEventListener("click", () => {
-      receiverDateTimeInput.value = toLocalDateTimeValue(new Date());
       void applyReceiverTime(Math.floor(Date.now() / 1000));
-    });
-    setReceiverTimeButton.addEventListener("click", () => {
-      if (!receiverDateTimeInput.value) {
-        setStatus("Choisissez une date et une heure.", "error");
-        return;
-      }
-      const timestamp = Math.floor(new Date(receiverDateTimeInput.value).getTime() / 1000);
-      void applyReceiverTime(timestamp);
     });
     userValidityMode.addEventListener("change", () => {
       const needsDates = userValidityMode.value === "dates";
