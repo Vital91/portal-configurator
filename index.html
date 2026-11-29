@@ -207,18 +207,8 @@
     .firmware-progress { width: 100%; height: 14px; margin-top: 12px; accent-color: var(--green); }
     .firmware-status { min-height: 20px; margin: 10px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 
-    .badges {
-      display: grid;
-      gap: 8px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-
     .badge {
-      display: flex;
-      align-items: stretch;
-      justify-content: space-between;
+      display: grid;
       gap: 12px;
       padding: 9px 10px;
       border: 1px solid var(--line);
@@ -226,16 +216,12 @@
       font-variant-numeric: tabular-nums;
     }
 
-    .badge-details { min-width: 0; flex: 1; display: grid; gap: 6px; }
-    .badge-id { color: var(--ink); font-size: 12px; font-weight: bold;}
-    .badge input { min-height: 38px; padding: 7px 9px; }
-    .badge-actions { display: flex; align-items: center; gap: 8px; }
-    .badge-actions-stacked { justify-content: flex-start; }
-    .badge-empty, .user-empty { color: var(--muted); font-size: 13px; }
+    .user-empty { color: var(--muted); font-size: 13px; }
     .button-badge { min-height: 34px; padding: 6px 9px; font-size: 12px; }
     .button-remove { color: #a23e2a; }
 
     .user-form, .user-details { display: grid; gap: 12px; }
+    .user-form[hidden] { display: none; }
     .user-row { display: flex; align-items: end; gap: 10px; }
     .user-validity { display: flex; gap: 10px; }
     .user-validity[hidden] { display: none; }
@@ -319,10 +305,34 @@
     <section class="section" aria-labelledby="badges-title">
       <h2 id="badges-title">Badges autorisés</h2>
       <p class="hint" id="badge-count">Aucun badge enregistré. Maximum : 32.</p>
-      <p class="hint">Ajoutez un nom à chaque badge pour le reconnaître plus facilement.</p>
+      <p class="hint">Les badges sont ajoutés par apprentissage RFID. Utilisez « Modifier » dans la liste pour définir leur nom et leur validité. Les dates sont inclusives et en UTC ; les badges à dates limitées nécessitent une horloge synchronisée.</p>
       <button class="button button-learn" id="learn" type="button" disabled>Apprentissage RFID</button>
       <p class="learning-countdown" id="learning-countdown" role="status" aria-live="polite" hidden></p>
-      <ul class="badges" id="badges" aria-live="polite"></ul>
+      <form class="user-form" id="badge-form" hidden>
+        <p class="hint" id="badge-edit-id"></p>
+        <label for="badge-name">Nom du badge (facultatif)
+          <input id="badge-name" type="text" maxlength="32" autocomplete="off" disabled>
+        </label>
+        <label for="badge-validity-mode">Validité
+          <select id="badge-validity-mode" disabled>
+            <option value="forever">Pour toujours</option>
+            <option value="dates">Période définie</option>
+          </select>
+        </label>
+        <div class="user-validity" id="badge-date-fields" hidden>
+          <label for="badge-valid-from">Valide à partir du (UTC)
+            <input id="badge-valid-from" type="date" disabled>
+          </label>
+          <label for="badge-valid-until">Valide jusqu’au (UTC)
+            <input id="badge-valid-until" type="date" disabled>
+          </label>
+        </div>
+        <div class="user-row">
+          <button class="button button-primary" id="badge-submit" type="submit" disabled>Enregistrer les modifications</button>
+          <button class="button" id="cancel-badge-edit" type="button" hidden disabled>Annuler</button>
+        </div>
+      </form>
+      <ul class="user-list" id="badges" aria-live="polite"></ul>
     </section>
 
     <section class="section" aria-labelledby="users-title">
@@ -394,7 +404,7 @@
       </div>
       <div class="clock-settings">
         <h3 id="clock-title">Date et heure du receiver</h3>
-        <p class="hint">Date et heure lues depuis l’ESP32. Les codes à période définie utilisent la date UTC du receiver.</p>
+        <p class="hint">Date et heure lues depuis l’ESP32. Les badges et codes à période définie utilisent la date UTC du receiver.</p>
         <p class="clock-status" id="clock-status" role="status" aria-live="polite">Connectez-vous pour consulter l’horloge du receiver.</p>
         <div class="clock-row">
           <button class="button button-primary" id="sync-device-time" type="button" disabled>Synchroniser avec cet appareil</button>
@@ -437,6 +447,16 @@
     const syncDeviceTimeButton = document.getElementById("sync-device-time");
     const badgeList = document.getElementById("badges");
     const badgeCount = document.getElementById("badge-count");
+    const badgeForm = document.getElementById("badge-form");
+    const badgeEditId = document.getElementById("badge-edit-id");
+    const badgeNameInput = document.getElementById("badge-name");
+    const badgeValidityMode = document.getElementById("badge-validity-mode");
+    const badgeDateFields = document.getElementById("badge-date-fields");
+    const badgeValidFromInput = document.getElementById("badge-valid-from");
+    const badgeValidUntilInput = document.getElementById("badge-valid-until");
+    const badgeSubmitButton = document.getElementById("badge-submit");
+    const cancelBadgeEditButton = document.getElementById("cancel-badge-edit");
+    const badgeFormControls = badgeForm.querySelectorAll("input, select, button");
     const learningCountdown = document.getElementById("learning-countdown");
     const userForm = document.getElementById("user-form");
     const userNameInput = document.getElementById("user-name");
@@ -467,9 +487,14 @@
     let firmwareRestarting = false;
     let authorizedBadges = [];
     let badgeNames = [];
+    let badgeValidity = [];
+    let badgeRefreshPromise;
+    let badgeDetailsLoaded = false;
+    let editingBadgeId = null;
     let authorizedUsers = [];
     let editingUserIndex = null;
     let userRefreshPromise;
+    let configurationOperationQueue = Promise.resolve();
     let learningCountdownId;
     let learningDeadline = 0;
     let learningActive = false;
@@ -488,16 +513,21 @@
       learning: "Présentez maintenant le badge à enregistrer.",
       saved: "Configuration enregistrée sur le receiver.",
       badge_added: "Badge enregistré. Il n’a pas déclenché le relais.",
+      badge_saved: "Badge et validité enregistrés.",
+      invalid_badges: "La liste des badges a changé ou la page demandée est invalide.",
       learning_timeout: "Aucun badge détecté après 30 secondes. Apprentissage annulé.",
       learning_cancelled: "Apprentissage RFID annulé.",
       badge_exists: "Ce badge est déjà autorisé.",
       badge_limit: "La liste est pleine (32 badges).",
       invalid_badge_name: "Le nom du badge est trop long ou invalide.",
+      invalid_badge_validity: "Période invalide : vérifiez les deux dates.",
+      badge_validity_saved: "Validité du badge enregistrée.",
       users_saved: "Liste des utilisateurs enregistrée.",
       invalid_users: "Utilisateur invalide : vérifiez le nom, le code et les dates.",
       duplicate_pin: "Ce code secret est déjà attribué.",
       user_limit: "La liste est pleine (32 utilisateurs).",
       storage_error: "Erreur LittleFS : configuration non enregistrée.",
+      config_busy: "Le receiver est occupé. Réessayez dans quelques secondes.",
       bad_json: "Commande de configuration invalide.",
       invalid_duration: "La durée doit être comprise entre 100 et 10 000 ms.",
       time_synced: "Heure du receiver synchronisée en UTC.",
@@ -661,24 +691,56 @@
         return userRefreshPromise;
       }
 
-      userRefreshPromise = (async () => {
+      userRefreshPromise = enqueueConfigurationOperation(async () => {
         const users = [];
         for (let index = 0; index < count; index++) {
-          if (!await sendCommand({ action: "getUser", index })) {
-            return;
+          if (!await writeConfigurationCommand({ action: "getUser", index })) {
+            throw new Error(`Impossible de demander l’utilisateur ${index + 1}.`);
           }
-          const value = await configurationCharacteristic.readValue();
-          const page = JSON.parse(new TextDecoder().decode(value));
-          if (page.status !== "user_page" || page.userIndex !== index ||
+
+          let page;
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const value = await configurationCharacteristic.readValue();
+            const payload = new TextDecoder().decode(value);
+            if (!payload.trim()) {
+              await new Promise(resolve => window.setTimeout(resolve, 50));
+              continue;
+            }
+
+            try {
+              page = JSON.parse(payload);
+            } catch (error) {
+              if (attempt === 39) {
+                throw new Error(`Réponse JSON incomplète pour l’utilisateur ${index + 1} : ${error.message}`);
+              }
+              await new Promise(resolve => window.setTimeout(resolve, 50));
+              continue;
+            }
+
+            if (page?.status === "invalid_users" || page?.status === "storage_error" ||
+                page?.status === "config_busy") {
+              throw new Error(deviceMessages[page.status]);
+            }
+            if (page?.status === "response_too_large") {
+              throw new Error("La réponse du receiver dépasse la taille maximale BLE.");
+            }
+            if (page?.status === "user_page" && page.userIndex === index) {
+              break;
+            }
+            page = undefined;
+            await new Promise(resolve => window.setTimeout(resolve, 50));
+          }
+
+          if (!page || page.status !== "user_page" || page.userIndex !== index ||
               !page.user || typeof page.user.name !== "string" ||
               typeof page.user.pin !== "string") {
-            throw new Error("Réponse de la liste des utilisateurs invalide.");
+            throw new Error(`Le receiver n’a pas répondu pour l’utilisateur ${index + 1}.`);
           }
           users.push(page.user);
         }
         authorizedUsers = users;
         renderUsers();
-      })();
+      });
       try {
         await userRefreshPromise;
       } catch (error) {
@@ -688,13 +750,44 @@
       }
     }
 
+    function resetBadgeForm() {
+      badgeForm.reset();
+      editingBadgeId = null;
+      badgeForm.hidden = true;
+      badgeDateFields.hidden = true;
+      badgeValidFromInput.required = false;
+      badgeValidUntilInput.required = false;
+      badgeSubmitButton.textContent = "Enregistrer les modifications";
+      cancelBadgeEditButton.hidden = true;
+    }
+
+    function editBadge(badgeId) {
+      editingBadgeId = badgeId;
+      const badgeName = badgeNames.find(entry => entry.badgeId === badgeId);
+      const validity = badgeValidity.find(entry => entry.badgeId === badgeId);
+      badgeEditId.textContent = `Badge ${badgeId}`;
+      badgeNameInput.value = badgeName?.name || "";
+      badgeValidityMode.value = validity ? "dates" : "forever";
+      badgeValidFromInput.value = validity?.validFrom || "";
+      badgeValidUntilInput.value = validity?.validUntil || "";
+      const needsDates = badgeValidityMode.value === "dates";
+      badgeDateFields.hidden = !needsDates;
+      badgeValidFromInput.required = needsDates;
+      badgeValidUntilInput.required = needsDates;
+      badgeSubmitButton.textContent = "Enregistrer les modifications";
+      cancelBadgeEditButton.hidden = false;
+      badgeForm.hidden = false;
+      badgeForm.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      badgeNameInput.focus();
+    }
+
     function renderBadges() {
       badgeList.replaceChildren();
       badgeCount.textContent = `${authorizedBadges.length} / ${MAX_BADGES} badges enregistrés.`;
 
       if (authorizedBadges.length === 0) {
         const item = document.createElement("li");
-        item.className = "badge-empty";
+        item.className = "user-empty";
         item.textContent = "Aucun badge. Les badges non enregistrés sont refusés.";
         badgeList.append(item);
         return;
@@ -702,31 +795,27 @@
 
       for (const badgeId of authorizedBadges) {
         const item = document.createElement("li");
-        item.className = "badge";
+        item.className = "badge user-item";
         const details = document.createElement("div");
-        details.className = "badge-details";
-        const label = document.createElement("span");
-        label.className = "badge-id";
-        label.textContent = `Badge ${badgeId}`;
-        const nameInput = document.createElement("input");
-        nameInput.type = "text";
-        nameInput.maxLength = 32;
-        nameInput.placeholder = "Nom du badge";
-        nameInput.setAttribute("aria-label", `Nom du badge ${badgeId}`);
-        nameInput.value = badgeNames.find(entry => entry.badgeId === badgeId)?.name || "";
-        nameInput.disabled = !configurationCharacteristic;
+        details.className = "user-details";
+        const name = document.createElement("strong");
+        const badgeName = badgeNames.find(entry => entry.badgeId === badgeId);
+        name.textContent = badgeName?.name || `Badge ${badgeId}`;
+        const validity = badgeValidity.find(entry => entry.badgeId === badgeId);
+        const validityDescription = validity
+          ? `Du ${validity.validFrom} au ${validity.validUntil} (UTC)`
+          : "Sans date d’expiration";
+        const meta = document.createElement("span");
+        meta.className = "user-meta";
+        meta.textContent = `ID : ${badgeId} · ${validityDescription}`;
         const actions = document.createElement("div");
-        actions.className = "badge-actions badge-actions-stacked";
-        const saveNameButton = document.createElement("button");
-        saveNameButton.className = "button button-badge";
-        saveNameButton.type = "button";
-        saveNameButton.textContent = "Enregistrer";
-        saveNameButton.disabled = !configurationCharacteristic;
-        saveNameButton.addEventListener("click", () => sendCommand({
-          action: "setBadgeName",
-          badgeId,
-          name: nameInput.value.trim()
-        }));
+        actions.className = "user-actions";
+        const editButton = document.createElement("button");
+        editButton.className = "button button-badge";
+        editButton.type = "button";
+        editButton.textContent = "Modifier";
+        editButton.disabled = !configurationCharacteristic;
+        editButton.addEventListener("click", () => editBadge(badgeId));
         const removeButton = document.createElement("button");
         removeButton.className = "button button-badge button-remove";
         removeButton.type = "button";
@@ -742,6 +831,9 @@
             for (let attempt = 0; attempt < 10; attempt++) {
               await readConfiguration();
               if (!authorizedBadges.includes(badgeId)) {
+                if (editingBadgeId === badgeId) {
+                  resetBadgeForm();
+                }
                 return;
               }
               if (attempt < 9) {
@@ -753,9 +845,9 @@
             setStatus(`Échec de l’actualisation des badges : ${error.message}`, "error");
           }
         });
-        details.append(label, nameInput, actions);
-        actions.append(saveNameButton, removeButton);
-        item.append(details);
+        details.append(name, meta);
+        actions.append(editButton, removeButton);
+        item.append(details, actions);
         badgeList.append(item);
       }
     }
@@ -774,12 +866,27 @@
         return;
       }
 
-      if (config.status === "user_page") {
+      if (config.status === "response_too_large") {
+        setStatus("La réponse du receiver dépasse la taille maximale BLE.", "error");
         return;
       }
 
-      if (!Number.isInteger(config.relayDurationMs) || !Array.isArray(config.authorizedBadges) ||
+      if (config.status === "badge_page" || config.status === "user_page") {
+        return;
+      }
+
+      const badgeCount = config.badgeCount ??
+        (Array.isArray(config.authorizedBadges) ? config.authorizedBadges.length : undefined);
+      if (!Number.isInteger(config.relayDurationMs) ||
+          !Number.isInteger(badgeCount) || badgeCount < 0 || badgeCount > MAX_BADGES ||
+          (config.authorizedBadges !== undefined && !Array.isArray(config.authorizedBadges)) ||
           (config.badgeNames !== undefined && !Array.isArray(config.badgeNames)) ||
+          (config.badgeValidity !== undefined &&
+            (!Array.isArray(config.badgeValidity) ||
+              config.badgeValidity.some(entry =>
+                !entry || !Number.isInteger(entry.badgeId) ||
+                typeof entry.validFrom !== "string" ||
+                typeof entry.validUntil !== "string"))) ||
           (config.users !== undefined && !Array.isArray(config.users)) ||
           (config.userCount !== undefined &&
             (!Number.isInteger(config.userCount) || config.userCount < 0 || config.userCount > MAX_USERS))) {
@@ -796,8 +903,24 @@
         receiverClockTimestamp = null;
       }
       renderClock();
-      authorizedBadges = config.authorizedBadges;
-      badgeNames = config.badgeNames || [];
+      if (Array.isArray(config.authorizedBadges)) {
+        authorizedBadges = config.authorizedBadges;
+        badgeNames = config.badgeNames || [];
+        badgeValidity = config.badgeValidity || [];
+        badgeDetailsLoaded = true;
+      } else if (badgeCount === 0) {
+        authorizedBadges = [];
+        badgeNames = [];
+        badgeValidity = [];
+        badgeDetailsLoaded = true;
+      } else if (!badgeDetailsLoaded || badgeCount !== authorizedBadges.length ||
+                 ["badge_added", "badge_saved"].includes(config.status)) {
+        badgeDetailsLoaded = false;
+        void refreshBadges(badgeCount);
+      }
+      if (editingBadgeId !== null && !authorizedBadges.includes(editingBadgeId)) {
+        resetBadgeForm();
+      }
       const currentUserCount = config.userCount ?? config.users?.length ?? 0;
       if (currentUserCount === 0) {
         authorizedUsers = [];
@@ -826,15 +949,23 @@
       renderUsers();
 
       const message = deviceMessages[config.status] || "Configuration synchronisée.";
-      setStatus(message, ["storage_error", "bad_json", "invalid_users", "duplicate_pin", "user_limit", "invalid_time"].includes(config.status) ? "error" : "connected");
+      setStatus(message, ["storage_error", "config_busy", "bad_json", "invalid_users", "invalid_badges", "duplicate_pin", "user_limit", "invalid_time", "invalid_badge_name", "invalid_badge_validity", "badge_not_found"].includes(config.status) ? "error" : "connected");
+    }
+
+    function enqueueConfigurationOperation(operation) {
+      const result = configurationOperationQueue.then(operation, operation);
+      configurationOperationQueue = result.catch(() => {});
+      return result;
     }
 
     async function readConfiguration() {
-      const value = await configurationCharacteristic.readValue();
-      updateConfiguration(value);
+      return enqueueConfigurationOperation(async () => {
+        const value = await configurationCharacteristic.readValue();
+        updateConfiguration(value);
+      });
     }
 
-    async function sendCommand(command) {
+    async function writeConfigurationCommand(command) {
       if (!configurationCharacteristic) {
         setStatus("Connectez-vous au receiver avant de modifier sa configuration.", "error");
         return false;
@@ -850,27 +981,125 @@
       }
     }
 
-    async function sendConfigurationCommand(command, expectedStatus) {
-      if (!await sendCommand(command)) {
-        throw new Error("Impossible d’envoyer la requête au receiver.");
+    async function sendCommand(command) {
+      return enqueueConfigurationOperation(() => writeConfigurationCommand(command));
+    }
+
+    async function refreshBadges(count) {
+      if (badgeRefreshPromise) {
+        return badgeRefreshPromise;
       }
 
-      for (let attempt = 0; attempt < 40; attempt++) {
-        const value = await configurationCharacteristic.readValue();
-        const response = JSON.parse(new TextDecoder().decode(value));
-        if (response.status === expectedStatus &&
-            (expectedStatus !== "opening_log_page" || response.openingLogOffset === command.offset)) {
-          return response;
+      badgeRefreshPromise = enqueueConfigurationOperation(async () => {
+        const badges = [];
+        const names = [];
+        const validity = [];
+        for (let index = 0; index < count; index++) {
+          if (!await writeConfigurationCommand({ action: "getBadge", index })) {
+            throw new Error(`Impossible de demander le badge ${index + 1}.`);
+          }
+
+          let page;
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const value = await configurationCharacteristic.readValue();
+            const payload = new TextDecoder().decode(value);
+            if (!payload.trim()) {
+              await new Promise(resolve => window.setTimeout(resolve, 50));
+              continue;
+            }
+
+            try {
+              page = JSON.parse(payload);
+            } catch (error) {
+              if (attempt === 39) {
+                throw new Error(`Réponse JSON incomplète pour le badge ${index + 1} : ${error.message}`);
+              }
+              await new Promise(resolve => window.setTimeout(resolve, 50));
+              continue;
+            }
+
+            if (page?.status === "invalid_badges" || page?.status === "storage_error" ||
+                page?.status === "config_busy") {
+              throw new Error(deviceMessages[page.status]);
+            }
+            if (page?.status === "response_too_large") {
+              throw new Error("La réponse du receiver dépasse la taille maximale BLE.");
+            }
+            if (page?.status === "badge_page" && page.badgeIndex === index) {
+              break;
+            }
+            page = undefined;
+            await new Promise(resolve => window.setTimeout(resolve, 50));
+          }
+
+          if (!page || page.status !== "badge_page" || page.badgeIndex !== index ||
+              page.badgeCount !== count || !Number.isInteger(page.badgeId) ||
+              typeof page.name !== "string" ||
+              typeof page.validFrom !== "string" ||
+              typeof page.validUntil !== "string" ||
+              Boolean(page.validFrom) !== Boolean(page.validUntil)) {
+            throw new Error(`Le receiver n’a pas répondu correctement pour le badge ${index + 1}.`);
+          }
+          badges.push(page.badgeId);
+          if (page.name) {
+            names.push({ badgeId: page.badgeId, name: page.name });
+          }
+          if (page.validFrom) {
+            validity.push({
+              badgeId: page.badgeId,
+              validFrom: page.validFrom,
+              validUntil: page.validUntil
+            });
+          }
         }
-        if (response.status === "opening_log_invalid") {
-          throw new Error("Le receiver a refusé la page demandée.");
+
+        authorizedBadges = badges;
+        badgeNames = names;
+        badgeValidity = validity;
+        badgeDetailsLoaded = true;
+        if (editingBadgeId !== null && !badges.includes(editingBadgeId)) {
+          resetBadgeForm();
         }
-        if (response.status === "opening_log_error") {
-          throw new Error(response.message || "Journal indisponible sur LittleFS.");
-        }
-        await new Promise(resolve => window.setTimeout(resolve, 50));
+        renderBadges();
+      });
+      try {
+        await badgeRefreshPromise;
+      } catch (error) {
+        setStatus(`Échec de lecture des badges : ${error.message}`, "error");
+      } finally {
+        badgeRefreshPromise = undefined;
       }
-      throw new Error("Le receiver n’a pas répondu au journal des ouvertures.");
+    }
+
+    async function sendConfigurationCommand(command, expectedStatus, errorStatuses = []) {
+      return enqueueConfigurationOperation(async () => {
+        if (!await writeConfigurationCommand(command)) {
+          throw new Error("Impossible d’envoyer la requête au receiver.");
+        }
+
+        for (let attempt = 0; attempt < 40; attempt++) {
+          const value = await configurationCharacteristic.readValue();
+          const response = JSON.parse(new TextDecoder().decode(value));
+          if (response.status === expectedStatus &&
+              (expectedStatus !== "opening_log_page" || response.openingLogOffset === command.offset)) {
+            return response;
+          }
+          if (response.status === "opening_log_invalid") {
+            throw new Error("Le receiver a refusé la page demandée.");
+          }
+          if (response.status === "opening_log_error") {
+            throw new Error(response.message || "Journal indisponible sur LittleFS.");
+          }
+          if (response.status === "config_busy") {
+            throw new Error(deviceMessages.config_busy);
+          }
+          if (errorStatuses.includes(response.status)) {
+            throw new Error(deviceMessages[response.status] || "Le receiver a refusé la commande.");
+          }
+          await new Promise(resolve => window.setTimeout(resolve, 50));
+        }
+        throw new Error(`Le receiver n’a pas confirmé la commande « ${command.action} ».`);
+      });
     }
 
     function renderOpeningLog() {
@@ -913,6 +1142,8 @@
 
       const reasons = {
         badge_inconnu: "Badge RFID inconnu",
+        badge_pas_encore_valide: "Badge pas encore valide",
+        badge_expire: "Badge expiré",
         code_invalide: "Code utilisateur invalide",
         code_pas_encore_valide: "Code pas encore valide",
         code_expire: "Code expiré",
@@ -1049,8 +1280,10 @@
       openingLogLimitInput.disabled = !enabled || openingLogLoading;
       loadOpeningLogButton.disabled = !enabled || openingLogLoading;
       downloadOpeningLogButton.disabled = !enabled || !openingLogLoaded || openingLogLoading;
+      badgeFormControls.forEach(control => { control.disabled = !enabled; });
       userFormControls.forEach(control => { control.disabled = !enabled; });
       if (enabled) {
+        badgeDateFields.hidden = badgeValidityMode.value !== "dates";
         userDateFields.hidden = userValidityMode.value !== "dates";
       }
     }
@@ -1156,6 +1389,7 @@
           otaDataCharacteristic = undefined;
           otaStatusCharacteristic = undefined;
           stopBadgeLearning();
+          badgeDetailsLoaded = false;
           setConfigurationControlsEnabled(false);
           setFirmwareControlsEnabled();
           connectButton.textContent = "Se connecter au portail";
@@ -1291,6 +1525,40 @@
       userValidFromInput.required = needsDates;
       userValidUntilInput.required = needsDates;
     });
+    badgeValidityMode.addEventListener("change", () => {
+      const needsDates = badgeValidityMode.value === "dates";
+      badgeDateFields.hidden = !needsDates;
+      badgeValidFromInput.required = needsDates;
+      badgeValidUntilInput.required = needsDates;
+    });
+    badgeForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (editingBadgeId === null || !authorizedBadges.includes(editingBadgeId)) {
+        setStatus("Sélectionnez un badge à modifier.", "error");
+        return;
+      }
+      const validFrom = badgeValidityMode.value === "dates" ? badgeValidFromInput.value : "";
+      const validUntil = badgeValidityMode.value === "dates" ? badgeValidUntilInput.value : "";
+      if (badgeValidityMode.value === "dates" &&
+          (!validFrom || !validUntil || validFrom > validUntil)) {
+        setStatus("Période invalide : vérifiez les deux dates.", "error");
+        return;
+      }
+      try {
+        const response = await sendConfigurationCommand({
+          action: "setBadge",
+          badgeId: editingBadgeId,
+          name: badgeNameInput.value.trim(),
+          validFrom,
+          validUntil
+        }, "badge_saved", ["invalid_badge_name", "invalid_badge_validity", "badge_not_found", "storage_error"]);
+        resetBadgeForm();
+        updateConfiguration(new TextEncoder().encode(JSON.stringify(response)));
+      } catch (error) {
+        setStatus(`Échec de l’enregistrement du badge : ${error.message}`, "error");
+      }
+    });
+    cancelBadgeEditButton.addEventListener("click", resetBadgeForm);
     userForm.addEventListener("submit", async event => {
       event.preventDefault();
       const isEditing = editingUserIndex !== null;
