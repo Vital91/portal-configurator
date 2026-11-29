@@ -256,7 +256,43 @@
       .opening-log-actions { align-items: stretch; flex-direction: column; }
       .opening-log-limit { flex: 1 1 auto; }
       #load-opening-log { margin-left: 0; }
-      .opening-log-table { min-width: 560px; }
+      .opening-log-table { display: block; min-width: 0; }
+      .opening-log-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      .opening-log-table tbody { display: grid; gap: 8px; }
+      .opening-log-table tbody tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--surface);
+      }
+      .opening-log-table td {
+        display: grid;
+        min-width: 0;
+        gap: 4px;
+        border: 0;
+        overflow-wrap: anywhere;
+      }
+      .opening-log-table td::before {
+        color: var(--muted);
+        content: attr(data-label);
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .opening-log-table td:first-child,
+      .opening-log-table td:last-child,
+      .opening-log-table td[colspan] { grid-column: 1 / -1; }
+      .opening-log-table td[colspan]::before { display: none; }
       .user-row, .user-validity { align-items: stretch; flex-direction: column; }
     }
   </style>
@@ -855,6 +891,10 @@
         const typeCell = document.createElement("td");
         const resultCell = document.createElement("td");
         const nameCell = document.createElement("td");
+        dateCell.dataset.label = "Date/heure locale";
+        typeCell.dataset.label = "Déclenchement";
+        resultCell.dataset.label = "Résultat";
+        nameCell.dataset.label = "Nom";
         dateCell.textContent = entry.timeSynchronized && Number.isInteger(entry.timestamp)
           ? new Date(entry.timestamp * 1000).toLocaleString("fr-FR")
           : "Heure non synchronisée";
