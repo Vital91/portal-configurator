@@ -138,8 +138,9 @@
     .section {
       margin-top: 20px;
       padding: 20px;
-      border: 1px solid var(--line);
+      border: 2px solid #bfd2c5;
       border-radius: 8px;
+      background: #f8fbf8;
     }
 
     h2 { margin: 0 0 6px; font-size: 17px; }
@@ -156,8 +157,10 @@
     .clock-row { display: flex; align-items: end; gap: 10px; }
     .clock-status { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.45; }
     .clock-settings { margin: 22px 0; }
-    .opening-log { margin-top: 24px; }
-    .opening-log-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+    .opening-log-actions { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+    .opening-log-limit { flex: 0 0 130px; }
+    #opening-log-limit { width: 8ch; padding-right: 5px; padding-left: 5px; }
+    #load-opening-log { margin-left: auto; }
     .opening-log-status { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
     .opening-log-table-wrap { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
     .opening-log-table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -251,7 +254,9 @@
       .duration-row { align-items: stretch; flex-direction: column; }
       .clock-row { align-items: stretch; flex-direction: column; }
       .opening-log-actions { align-items: stretch; flex-direction: column; }
-      .opening-log-table { min-width: 430px; }
+      .opening-log-limit { flex: 1 1 auto; }
+      #load-opening-log { margin-left: 0; }
+      .opening-log-table { min-width: 560px; }
       .user-row, .user-validity { align-items: stretch; flex-direction: column; }
     }
   </style>
@@ -319,6 +324,27 @@
       <ul class="user-list" id="users" aria-live="polite"></ul>
     </section>
 
+    <section class="section" aria-labelledby="opening-log-title">
+      <h2 id="opening-log-title">Journal des accès</h2>
+      <p class="hint">Les 200 dernières tentatives sont conservées sur le receiver. Le nombre saisi limite les entrées chargées et affichées ; le CSV contient toutes les entrées disponibles. Les heures sont affichées dans le fuseau horaire de votre navigateur quand l’horloge a été synchronisée.</p>
+      <div class="opening-log-actions">
+        <label class="opening-log-limit" for="opening-log-limit">Nombre d’entrées à charger (1 à 200)
+          <input id="opening-log-limit" type="number" min="1" max="200" step="1" value="20" inputmode="numeric" disabled>
+        </label>
+        <button class="button" id="load-opening-log" type="button" disabled>Charger le journal</button>
+        <button class="button" id="download-opening-log" type="button" disabled>Télécharger en CSV</button>
+      </div>
+      <p class="opening-log-status" id="opening-log-status" role="status" aria-live="polite">Connectez-vous au receiver pour consulter le journal.</p>
+      <div class="opening-log-table-wrap">
+        <table class="opening-log-table" aria-labelledby="opening-log-title">
+          <thead>
+            <tr><th>Date/heure locale</th><th>Déclenchement</th><th>Résultat</th><th>Nom</th></tr>
+          </thead>
+          <tbody id="opening-log-entries"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="section" aria-labelledby="relay-title">
       <h2 id="relay-title">Configuration System</h2>
       <h3 id="relay-title">Durée du relais</h3>
@@ -350,23 +376,6 @@
          <button class="button button-primary" id="firmware-upload" type="button" disabled>Téléverser le firmware</button>
          <progress class="firmware-progress" id="firmware-progress" max="100" value="0" aria-label="Progression de la mise à jour" hidden></progress>
          <p class="firmware-status" id="firmware-status" role="status" aria-live="polite">Connectez-vous au receiver pour mettre à jour son firmware.</p>
-      </div>
-      <div class="opening-log">
-        <h3 id="opening-log-title">Journal des ouvertures</h3>
-        <p class="hint">Les 200 ouvertures les plus récentes sont conservées sur le receiver. Les heures sont en UTC quand l’horloge a été synchronisée.</p>
-        <div class="opening-log-actions">
-          <button class="button" id="load-opening-log" type="button" disabled>Charger le journal</button>
-          <button class="button" id="download-opening-log" type="button" disabled>Télécharger en CSV</button>
-        </div>
-        <p class="opening-log-status" id="opening-log-status" role="status" aria-live="polite">Connectez-vous au receiver pour consulter le journal.</p>
-        <div class="opening-log-table-wrap">
-          <table class="opening-log-table" aria-labelledby="opening-log-title">
-            <thead>
-              <tr><th>Date/heure UTC</th><th>Déclenchement</th><th>Nom</th></tr>
-            </thead>
-            <tbody id="opening-log-entries"></tbody>
-          </table>
-        </div>
       </div>
     </section>
 
@@ -408,6 +417,7 @@
     const firmwareUploadButton = document.getElementById("firmware-upload");
     const firmwareProgress = document.getElementById("firmware-progress");
     const firmwareStatus = document.getElementById("firmware-status");
+    const openingLogLimitInput = document.getElementById("opening-log-limit");
     const loadOpeningLogButton = document.getElementById("load-opening-log");
     const downloadOpeningLogButton = document.getElementById("download-opening-log");
     const openingLogStatus = document.getElementById("opening-log-status");
@@ -832,8 +842,8 @@
       if (!openingLogLoaded || openingLogEntries.length === 0) {
         const row = document.createElement("tr");
         const cell = document.createElement("td");
-        cell.colSpan = 3;
-        cell.textContent = openingLogLoaded ? "Aucune ouverture enregistrée." : "Aucun journal chargé.";
+        cell.colSpan = 4;
+        cell.textContent = openingLogLoaded ? "Aucune tentative enregistrée." : "Aucun journal chargé.";
         row.append(cell);
         openingLogList.append(row);
         return;
@@ -843,60 +853,104 @@
         const row = document.createElement("tr");
         const dateCell = document.createElement("td");
         const typeCell = document.createElement("td");
+        const resultCell = document.createElement("td");
         const nameCell = document.createElement("td");
         dateCell.textContent = entry.timeSynchronized && Number.isInteger(entry.timestamp)
-          ? `${new Date(entry.timestamp * 1000).toLocaleString("fr-FR", { timeZone: "UTC" })} UTC`
+          ? new Date(entry.timestamp * 1000).toLocaleString("fr-FR")
           : "Heure non synchronisée";
         typeCell.textContent = entry.source === "rfid" ? "RFID" : "Télécommande";
+        resultCell.textContent = openingLogResult(entry);
         nameCell.textContent = entry.name;
-        row.append(dateCell, typeCell, nameCell);
+        row.append(dateCell, typeCell, resultCell, nameCell);
         openingLogList.append(row);
       }
+    }
+
+    function openingLogResult(entry) {
+      if (entry.granted) {
+        return "Ouverture autorisée";
+      }
+
+      const reasons = {
+        badge_inconnu: "Badge RFID inconnu",
+        code_invalide: "Code utilisateur invalide",
+        code_pas_encore_valide: "Code pas encore valide",
+        code_expire: "Code expiré",
+        format_code_invalide: "Format du code invalide",
+        heure_non_synchronisee: "Horloge non synchronisée"
+      };
+      return reasons[entry.reason] || (entry.reason ? `Refus : ${entry.reason}` : "Accès refusé");
+    }
+
+    async function fetchOpeningLogEntries(limit, onProgress) {
+      const info = await sendConfigurationCommand(
+        { action: "getOpeningLogInfo" }, "opening_log_info");
+      const totalCount = info.openingLogCount;
+      if (!Number.isInteger(totalCount) || totalCount < 0 || totalCount > 200) {
+        throw new Error("Le nombre d’entrées du journal est invalide.");
+      }
+
+      const requestedCount = Math.min(limit, totalCount);
+      const startOffset = totalCount - requestedCount;
+      const entries = [];
+      let offset = startOffset;
+      while (offset < totalCount) {
+        const page = await sendConfigurationCommand(
+          { action: "getOpeningLogPage", offset }, "opening_log_page");
+        if (page.openingLogOffset !== offset || !Array.isArray(page.entries) ||
+            page.entries.length === 0 || page.entries.length > totalCount - offset) {
+          throw new Error("Réponse de page du journal invalide.");
+        }
+        for (const entry of page.entries) {
+          if (!Number.isInteger(entry.sequence) ||
+              (entry.timestamp !== null && !Number.isInteger(entry.timestamp)) ||
+              typeof entry.timeSynchronized !== "boolean" ||
+              !["rfid", "telecommande"].includes(entry.source) ||
+              typeof entry.name !== "string") {
+            throw new Error("Entrée du journal invalide.");
+          }
+          const granted = entry.granted === undefined ? true : entry.granted;
+          const reason = entry.reason === undefined ? "" : entry.reason;
+          if (typeof granted !== "boolean" || typeof reason !== "string") {
+            throw new Error("Résultat d’entrée du journal invalide.");
+          }
+          entries.push({ ...entry, granted, reason });
+        }
+        offset += page.entries.length;
+        onProgress(entries.length, requestedCount);
+      }
+
+      entries.sort((left, right) =>
+        left.sequence < right.sequence ? 1 : left.sequence > right.sequence ? -1 : 0);
+      return { totalCount, entries };
     }
 
     async function loadOpeningLog() {
       if (!configurationCharacteristic || openingLogLoading) {
         return;
       }
+      const limit = Number(openingLogLimitInput.value);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+        openingLogStatus.textContent = "Indiquez un nombre entier entre 1 et 200.";
+        openingLogLimitInput.focus();
+        return;
+      }
+
       openingLogLoading = true;
       setConfigurationControlsEnabled(false);
       openingLogStatus.textContent = "Lecture du journal en cours…";
 
       try {
-        const info = await sendConfigurationCommand(
-          { action: "getOpeningLogInfo" }, "opening_log_info");
-        const count = info.openingLogCount;
-        if (!Number.isInteger(count) || count < 0 || count > 200) {
-          throw new Error("Le nombre d’entrées du journal est invalide.");
-        }
-
-        const entries = [];
-        let offset = 0;
-        while (offset < count) {
-          const page = await sendConfigurationCommand(
-            { action: "getOpeningLogPage", offset }, "opening_log_page");
-          if (page.openingLogOffset !== offset || !Array.isArray(page.entries) ||
-              page.entries.length === 0 || page.entries.length > count - offset) {
-            throw new Error("Réponse de page du journal invalide.");
-          }
-          for (const entry of page.entries) {
-            if (!Number.isInteger(entry.sequence) ||
-                (entry.timestamp !== null && !Number.isInteger(entry.timestamp)) ||
-                typeof entry.timeSynchronized !== "boolean" ||
-                !["rfid", "telecommande"].includes(entry.source) ||
-                typeof entry.name !== "string") {
-              throw new Error("Entrée du journal invalide.");
-            }
-            entries.push(entry);
-          }
-          offset += page.entries.length;
-          openingLogStatus.textContent = `Chargement du journal : ${offset} / ${count}`;
-        }
-
+        const { totalCount, entries } = await fetchOpeningLogEntries(
+          limit,
+          (loaded, requested) => {
+            openingLogStatus.textContent = `Chargement du journal : ${loaded} / ${requested}`;
+          });
         openingLogEntries = entries;
         openingLogLoaded = true;
         renderOpeningLog();
-        openingLogStatus.textContent = `${entries.length} ouverture(s) chargée(s).`;
+        openingLogStatus.textContent =
+          `${entries.length} événement(s) chargé(s) sur ${totalCount}.`;
       } catch (error) {
         openingLogStatus.textContent = `Échec de lecture du journal : ${error.message}`;
       } finally {
@@ -905,28 +959,46 @@
       }
     }
 
-    function downloadOpeningLog() {
-      if (!openingLogLoaded) {
+    async function downloadOpeningLog() {
+      if (!openingLogLoaded || !configurationCharacteristic || openingLogLoading) {
         return;
       }
-      const escapeCsv = value => `"${String(value).replace(/"/g, '""')}"`;
-      const rows = [
-        ["Date/heure UTC", "Déclenchement", "Nom"],
-        ...openingLogEntries.map(entry => [
-          entry.timeSynchronized && Number.isInteger(entry.timestamp)
-            ? new Date(entry.timestamp * 1000).toISOString()
-            : "Heure non synchronisée",
-          entry.source === "rfid" ? "RFID" : "Télécommande",
-          entry.name
-        ])
-      ];
-      const csv = rows.map(row => row.map(escapeCsv).join(",")).join("\r\n");
-      const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "journal-ouvertures.csv";
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      openingLogLoading = true;
+      setConfigurationControlsEnabled(Boolean(configurationCharacteristic));
+      openingLogStatus.textContent = "Préparation du CSV…";
+
+      try {
+        const { entries } = await fetchOpeningLogEntries(
+          200,
+          (loaded, requested) => {
+            openingLogStatus.textContent = `Préparation du CSV : ${loaded} / ${requested}`;
+          });
+        const escapeCsv = value => `"${String(value).replace(/"/g, '""')}"`;
+        const rows = [
+          ["Date/heure UTC", "Déclenchement", "Résultat", "Nom"],
+          ...entries.map(entry => [
+            entry.timeSynchronized && Number.isInteger(entry.timestamp)
+              ? new Date(entry.timestamp * 1000).toISOString()
+              : "Heure non synchronisée",
+            entry.source === "rfid" ? "RFID" : "Télécommande",
+            openingLogResult(entry),
+            entry.name
+          ])
+        ];
+        const csv = rows.map(row => row.map(escapeCsv).join(",")).join("\r\n");
+        const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "journal-ouvertures.csv";
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        openingLogStatus.textContent = `${entries.length} événement(s) exporté(s) en CSV.`;
+      } catch (error) {
+        openingLogStatus.textContent = `Échec du téléchargement du journal : ${error.message}`;
+      } finally {
+        openingLogLoading = false;
+        setConfigurationControlsEnabled(Boolean(configurationCharacteristic));
+      }
     }
 
     function setConfigurationControlsEnabled(enabled) {
@@ -934,8 +1006,9 @@
       saveButton.disabled = !enabled;
       learnButton.disabled = !enabled;
       syncDeviceTimeButton.disabled = !enabled;
+      openingLogLimitInput.disabled = !enabled || openingLogLoading;
       loadOpeningLogButton.disabled = !enabled || openingLogLoading;
-      downloadOpeningLogButton.disabled = !openingLogLoaded;
+      downloadOpeningLogButton.disabled = !enabled || !openingLogLoaded || openingLogLoading;
       userFormControls.forEach(control => { control.disabled = !enabled; });
       if (enabled) {
         userDateFields.hidden = userValidityMode.value !== "dates";
